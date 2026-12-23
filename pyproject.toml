@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-eye"
-version = "0.1.2"
-description = "Video ko har 0.1 second me frames me kaato — AI khud dekh lega, bina koi API key"
+version = "0.1.3"
+description = "Turns a video into frames every 0.1 seconds that any AI agent can watch — no API key needed"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["numpy", "Pillow"]
