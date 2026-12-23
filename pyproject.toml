@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-eye"
+version = "0.1.0"
+description = "Clip any video into frames (every 0.1s by default) for any AI model — no AI involved in clipping"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy", "Pillow"]
+
+[project.optional-dependencies]
+local-whisper = ["faster-whisper"]
+
+[project.scripts]
+video-eye = "video_eye.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["video_eye*"]

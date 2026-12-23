@@ -1,0 +1,222 @@
+"""OpenAI-compatible chat + transcription client (stdlib only, no SDK needed).
+
+Works with any endpoint exposing POST /chat/completions and
+POST /audio/transcriptions: OpenAI, OpenRouter, Groq, Gemini's
+OpenAI-compatibility layer, or a local server (Ollama/vLLM/LM Studio).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+from .config import Config
+from .frames import fmt_ts
+from .segment import Segment
+
+SYSTEM_PROMPT = (
+    "You are watching a video that was automatically split into motion segments: "
+    "a new segment starts whenever anything moves in the scene, even slightly. "
+    "You will receive, in chronological order, a text description of each segment "
+    "followed by its frames with timestamps. Reconstruct what happened over time "
+    "from this sequence. Mention timestamps when describing events. Do not invent "
+    "details that are not visible in the frames or transcript."
+)
+
+
+def _fps_str(interval: float) -> str:
+    fps = 1.0 / interval
+    return str(int(fps)) if float(fps).is_integer() else f"{fps:.2f}".rstrip("0").rstrip(".")
+
+
+def fixed_system_prompt(total_frames: int, interval: float,
+                        duration: float | None = None, chunk_sec: float = 1.0) -> str:
+    """Fixed mode: tell the model exactly how the video-eye tool clipped the video."""
+    span = f" (video duration {duration:.2f}s)" if duration else ""
+    return (
+        f"You are NOT receiving the raw video file. The video-eye tool clipped the video{span} "
+        f"into {total_frames} frames, uniformly, one frame every {interval:g} seconds "
+        f"({_fps_str(interval)} fps), regardless of motion or scene content -- no AI was "
+        "involved in selecting the frames. Frames arrive in chronological order, grouped "
+        f"into {chunk_sec:g}-second segments, and every frame is labelled with its exact "
+        "timestamp @MM:SS.ss (frame at 0.00s is the first frame of the video). Reconstruct "
+        "what happened over time from this evenly-spaced frame sequence, mention timestamps "
+        "when describing events, and do not invent details that are not visible in the frames "
+        "or transcript."
+    )
+
+
+def clip_context_text(video_name: str, duration: float, interval: float,
+                      total_frames: int, chunk_sec: float = 1.0) -> str:
+    """Standalone explanation an external AI can read alongside clipped frames.
+
+    Written by `video-eye clip`; paste this file together with the frames.
+    """
+    lines = [
+        f"VIDEO FRAME PACK (created by the video-eye tool)",
+        f"Source video: {video_name} ({duration:.2f}s)",
+        f"The tool clipped this video into {total_frames} frames at a fixed rate:",
+        f"  - one frame every {interval:g} seconds ({_fps_str(interval)} fps), uniformly,",
+        "  - regardless of movement or scene changes (no AI/motion analysis was used),",
+        f"  - grouped into {chunk_sec:g}-second segments for readability.",
+        "Frame-to-timestamp mapping (frame_00001.jpg is the first frame):",
+    ]
+    # show the mapping pattern without dumping thousands of lines
+    shown = [0, 1, 2, 3, 4] if total_frames > 6 else list(range(total_frames))
+    for i in shown:
+        lines.append(f"  frame_{i + 1:05d}.jpg = {i * interval:.2f}s")
+    if total_frames > 6:
+        lines.append(f"  ... every following frame adds {interval:g}s "
+                     f"(last frame = {(total_frames - 1) * interval:.2f}s)")
+    lines += [
+        "Treat the frames as a continuous chronological sequence at the rate above.",
+        "Mention timestamps when describing what happens. Do not invent details",
+        "that are not visible in the frames.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _data_uri(path: str, mime: str | None = None) -> str:
+    mime = mime or mimetypes.guess_type(path)[0] or "application/octet-stream"
+    b64 = base64.b64encode(Path(path).read_bytes()).decode()
+    return f"data:{mime};base64,{b64}"
+
+
+class OpenAICompatClient:
+    def __init__(self, config: Config, opener=None):
+        self.cfg = config
+        self._open = opener or urllib.request.urlopen
+
+    # -- low level ---------------------------------------------------------
+    def _request(self, method: str, path: str, body: bytes, content_type: str) -> dict:
+        req = urllib.request.Request(
+            f"{self.cfg.base_url}{path}", data=body, method=method,
+            headers={
+                "Authorization": f"Bearer {self.cfg.api_key}",
+                "Content-Type": content_type,
+            },
+        )
+        try:
+            with self._open(req, timeout=self.cfg.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "ignore")[:800] if hasattr(e, "read") else ""
+            raise RuntimeError(f"API {method} {path} failed: HTTP {e.code} {detail}") from e
+
+    def list_models(self) -> list[str]:
+        data = self._request("GET", "/models", b"", "application/json")
+        return [m.get("id", "") for m in data.get("data", []) if m.get("id")]
+
+    # -- chat --------------------------------------------------------------
+    def chat(self, messages: list[dict]) -> str:
+        payload = json.dumps({
+            "model": self.cfg.model,
+            "messages": messages,
+            "temperature": 0.2,
+        }).encode()
+        data = self._request("POST", "/chat/completions", payload, "application/json")
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as e:
+            raise RuntimeError(f"unexpected chat response shape: {str(data)[:500]}") from e
+        if isinstance(content, list):  # some providers return content parts
+            return "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        return str(content or "")
+
+    # -- transcription -----------------------------------------------------
+    def transcribe(self, wav_path: str, duration: float = 0.0) -> list[dict]:
+        boundary = f"----videoeye{uuid.uuid4().hex}"
+        wav = Path(wav_path).read_bytes()
+
+        def field(name: str, value: str) -> bytes:
+            return (f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="{name}"\r\n\r\n{value}\r\n').encode()
+
+        body = b"".join([
+            field("model", self.cfg.transcribe_model),
+            field("response_format", "verbose_json"),
+            (f"--{boundary}\r\nContent-Disposition: form-data; "
+             f'name="file"; filename="audio.wav"\r\n'
+             f"Content-Type: audio/wav\r\n\r\n").encode() + wav + b"\r\n",
+            f"--{boundary}--\r\n".encode(),
+        ])
+        data = self._request("POST", "/audio/transcriptions", body,
+                             f"multipart/form-data; boundary={boundary}")
+        segs = data.get("segments")
+        if segs:
+            return [{"start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0)),
+                     "text": str(s.get("text", "")).strip()}
+                    for s in segs if str(s.get("text", "")).strip()]
+        text = str(data.get("text", "")).strip()
+        return [{"start": 0.0, "end": duration, "text": text}] if text else []
+
+
+# ---------------------------------------------------------------------------
+def build_messages(
+    question: str,
+    segments: list[Segment],
+    segment_frames: list[list[str]],
+    segment_times: list[list[float]],
+    segment_speech: list[str],
+    native_video_path: str | None = None,
+    mode: str = "motion",
+    interval: float = 0.1,
+    chunk_sec: float = 1.0,
+    duration: float | None = None,
+) -> list[dict]:
+    total_frames = sum(len(x) for x in segment_times) or sum(len(x) for x in segment_frames)
+    if mode == "fixed" and not native_video_path:
+        system_prompt = fixed_system_prompt(total_frames, interval, duration, chunk_sec)
+        header = (
+            f"Video clipped by the video-eye tool into {total_frames} frames "
+            f"(one frame every {interval:g}s, {_fps_str(interval)} fps, uniform -- "
+            "no motion selection). Frames below are chronological, each labelled "
+            "with its timestamp."
+        )
+    else:
+        system_prompt = SYSTEM_PROMPT
+        header = None
+    user_content: list[dict] = []
+    if header:
+        user_content.append({"type": "text", "text": header})
+    if native_video_path:
+        seg_lines = []
+        for i, s in enumerate(segments):
+            seg_lines.append(
+                f"Segment {i} [{fmt_ts(s.start)}-{fmt_ts(s.end)}] reason={s.reason} "
+                f"motion={s.peak_score:.2f} speech: {segment_speech[i] or '(none)'}"
+            )
+        user_content.append({"type": "text", "text":
+                             "Video segments (full video attached):\n" + "\n".join(seg_lines)
+                             + f"\n\nQuestion: {question}"})
+        mime = mimetypes.guess_type(native_video_path)[0] or "video/mp4"
+        user_content.append({"type": "video_url",
+                             "video_url": {"url": _data_uri(native_video_path, mime)}})
+    else:
+        for i, s in enumerate(segments):
+            if mode == "fixed":
+                lines = [
+                    f"Segment {i} [{fmt_ts(s.start)}-{fmt_ts(s.end)}] "
+                    f"(fixed-interval clip, {len(segment_times[i]) if i < len(segment_times) else 0} frames)"
+                ]
+            else:
+                lines = [
+                    f"Segment {i} [{fmt_ts(s.start)}-{fmt_ts(s.end)}] ({s.reason}, "
+                    f"peak motion at {fmt_ts(s.peak_time)}, score {s.peak_score:.2f})"
+                ]
+            if segment_speech[i]:
+                lines.append(f"Speech during this segment: {segment_speech[i]}")
+            user_content.append({"type": "text", "text": "\n".join(lines)})
+            for frame_path, t in zip(segment_frames[i], segment_times[i]):
+                user_content.append({"type": "text", "text": f"@{fmt_ts(t)}"})
+                user_content.append({"type": "image_url",
+                                     "image_url": {"url": _data_uri(frame_path, "image/jpeg")}})
+        user_content.append({"type": "text", "text": f"Question: {question}"})
+    return [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
+    ]
