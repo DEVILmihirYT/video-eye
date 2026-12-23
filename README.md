@@ -141,6 +141,12 @@ frame is sent. A 60s video at 0.1s = 600 frames, which exceeds many models'
 image limits (and costs — each frame consumes image tokens), so use it
 for short clips or raise `--interval`.
 
+**Practicality note:** at the default 0.1s interval a 2-minute video yields
+1,200 frames — that density is practical mainly for **heavy / large-context
+models** (or coding agents that scan the frames themselves in batches).
+Smaller models should use a larger `--interval` (0.5s → 240 frames, 1s →
+120 frames for 2 minutes) or `--mode motion`.
+
 ### Sensitivity
 
 - `ultra` (default): triggers on tiny movement (~0.2% of pixels changing).
