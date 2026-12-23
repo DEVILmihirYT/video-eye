@@ -80,6 +80,42 @@ def clip_context_text(video_name: str, duration: float, interval: float,
     return "\n".join(lines) + "\n"
 
 
+def agent_instructions_text(video_name: str, duration: float, interval: float,
+                            total_frames: int, batch: int = 30) -> str:
+    """AGENT_README.md content for a `video-eye pack` folder.
+
+    Written for a coding agent (AntiGem/OpenCode, Claude Code, ...) that has
+    its own vision: it reads the clipped frames itself. No external API key,
+    no model call by the tool, is involved in this path at all.
+    """
+    return f"""# video-eye frame pack — instructions for the consuming agent
+
+You (the coding agent reading this) are going to watch a video **yourself**:
+the `video-eye` tool already clipped it into individual frames. **No API key
+is needed and none may be asked for** — you view the images directly with
+your own vision tooling (image read/view). The tool's `ask` subcommand
+(external model APIs) is an optional alternative only; do not use it here.
+
+{clip_context_text(video_name, duration, interval, total_frames)}
+## Your steps
+
+1. Read `ai_context.txt` (same text as above) for the frame/timestamp mapping.
+2. Read the images in `frames/` **in filename order**. If there are many
+   frames, read them in batches of ~{batch} images, jotting down what changes
+   (actions, positions, scene changes) with timestamps as you go, so a long
+   video does not overflow your context in one step.
+3. Frame timestamps: `frame_00001.jpg` = 0.00s, and each next frame adds
+   {interval:g}s. Every frame mentioned in your answer needs its timestamp.
+4. Answer the user's question about the video from the frames only. Say
+   plainly if something (e.g. audio/dialogue) is not in the frames — do not
+   invent it. Transcribing audio is a separate, optional step; never block
+   on it and never ask the user for an API key to do this task.
+
+Machine-readable details (duration, interval, frame count, timestamps) are
+in `clip_manifest.json` in this folder.
+"""
+
+
 def _data_uri(path: str, mime: str | None = None) -> str:
     mime = mime or mimetypes.guess_type(path)[0] or "application/octet-stream"
     b64 = base64.b64encode(Path(path).read_bytes()).decode()

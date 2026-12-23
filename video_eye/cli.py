@@ -121,6 +121,31 @@ def cmd_clip(args) -> int:
     return 0
 
 
+def cmd_pack(args) -> int:
+    """Agent mode: clip frames + AGENT_README.md for a coding agent to read itself.
+
+    Zero API keys: the consuming agent (AntiGem/OpenCode, Claude Code, ...)
+    views the frames with its own vision. Same clipping as `clip`, plus
+    step-by-step instructions written for that agent inside the pack folder.
+    """
+    from .model import agent_instructions_text
+    from .probe import probe_video
+    rc = cmd_clip(args)
+    if rc != 0:
+        return rc
+    info = probe_video(args.video)
+    out = Path(args.out or f"{Path(args.video).stem}_clipped")
+    manifest = json.loads((out / "clip_manifest.json").read_text(encoding="utf-8"))
+    n = manifest["extracted_frames"]
+    (out / "AGENT_README.md").write_text(
+        agent_instructions_text(Path(args.video).name, info.duration,
+                                args.interval, n, batch=getattr(args, "batch", 30)),
+        encoding="utf-8")
+    print(f"agent pack ready in {out}/ -- consuming agent: read AGENT_README.md, "
+          f"then read frames/frame_00001.jpg ... in order (no API key needed).")
+    return 0
+
+
 def cmd_transcribe(args) -> int:
     from .audio import extract_wav, transcribe_local
     from .model import OpenAICompatClient
@@ -156,8 +181,10 @@ def cmd_doctor(args) -> int:
         ok = False
     print(f"base_url: {cfg.base_url}\nmodel: {cfg.model}\nnative_video: {cfg.native_video}")
     if not cfg.api_key:
-        print("api_key: NOT SET (export VIDEO_EYE_API_KEY or use --env)")
-        ok = False
+        # No key is fine: clip/pack (agent) mode and segment previews need none.
+        # A key is only required for `ask`/`transcribe` against an external model API.
+        print("api_key: not set -- OK for clip/pack agent mode (no key needed); "
+              "only external-model `ask` needs VIDEO_EYE_API_KEY")
     else:
         print("api_key: set")
         try:
@@ -173,7 +200,7 @@ def cmd_doctor(args) -> int:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="video-eye",
-                                description="Motion-segmented video understanding for any OpenAI-compatible AI model.")
+                                description="Clip videos into 0.1s frames for any AI/agent (no API key needed for clip/pack).")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     ps = sub.add_parser("segment", help="only split the video into motion segments (no API call)")
@@ -191,7 +218,18 @@ def main(argv=None) -> int:
     pc.add_argument("--out", help="output directory")
     pc.set_defaults(fn=cmd_clip)
 
-    pa = sub.add_parser("ask", help="segment the video and ask a model about it")
+    for pack_name in ("pack", "agent"):
+        pp = sub.add_parser(pack_name,
+                            help="agent mode: clip frames + AGENT_README.md for a coding "
+                                 "agent to view itself (no API key needed)")
+        pp.add_argument("video")
+        pp.add_argument("--interval", type=float, default=0.1, help="seconds between frames (default 0.1)")
+        pp.add_argument("--out", help="output directory")
+        pp.add_argument("--batch", type=int, default=30,
+                        help="frames per reading batch suggested to the consuming agent")
+        pp.set_defaults(fn=cmd_pack)
+
+    pa = sub.add_parser("ask", help="clip frames and ask an external model about the video (needs API key)")
     pa.add_argument("video")
     pa.add_argument("question", nargs="+")
     pa.add_argument("--sensitivity", choices=["ultra", "balanced", "low"], default="ultra")

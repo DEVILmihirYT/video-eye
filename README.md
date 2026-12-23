@@ -68,6 +68,26 @@ video-eye segment myvideo.mp4 --mode motion --sensitivity ultra --preview
 Outputs per run: `segments.json` (full manifest), `frames/*.jpg`,
 `answer.txt`, `audio.wav`, optional `contact_sheet.jpg`.
 
+## No API key needed: use it from a coding agent (AntiGem / OpenCode / Claude Code)
+
+The intended zero-config path: **give the video to your coding agent and
+say "install video-eye and watch this"**. The agent installs the tool,
+clips the frames (pure ffmpeg, no AI, no key), then views the frame images
+with its own vision and answers you. No external model API is called and
+no key is ever asked for.
+
+```bash
+video-eye pack myvideo.mp4 --interval 0.1 --out ./frame_pack
+# -> frame_pack/frames/frame_00001.jpg ... + AGENT_README.md + ai_context.txt
+#    (then the agent reads those images itself, in order, with timestamps)
+```
+
+Repo ships agent instructions so this works out of the box:
+`AGENTS.md` (OpenCode/AntiGem and other AGENTS.md-aware agents),
+`CLAUDE.md` + `.claude/skills/video-eye/SKILL.md` (Claude Code).
+`video-eye doctor` passes without a key (a key is only for the optional
+external-model `ask` path).
+
 ### Fixed-interval mode (frame every 0.1s) — the default
 
 Every video is clipped uniformly: one frame every `--interval` seconds
