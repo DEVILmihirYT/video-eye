@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "video-eye"
-version = "0.1.1"
-description = "Clip any video into frames (every 0.1s by default) for any AI model — no AI involved in clipping"
+version = "0.1.2"
+description = "Video ko har 0.1 second me frames me kaato — AI khud dekh lega, bina koi API key"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["numpy", "Pillow"]

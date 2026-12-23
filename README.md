@@ -1,206 +1,150 @@
-# video-eye
+# video-eye 👀
 
-**Motion-segmented video understanding for any OpenAI-compatible AI model.**
+**Video ko har 0.1 second me frames me kaato — phir AI khud un frames ko dekh kar bata dega video me kya hua. Bina koi API key, bina koi setup.**
 
-Central idea: the tool clips the video itself — **one frame every 0.1
-seconds (10 fps), uniformly, regardless of movement**, with pure ffmpeg and
-no AI involved in choosing frames. The model you call afterwards receives
-those clipped frames in chronological order, each labelled with its exact
-timestamp, plus a prompt that states exactly how the video was cut (how
-many frames, at what rate). Transcript lines (Whisper) spoken during each
-second are aligned alongside.
+Simple si baat hai: zyada tar AI ko video seedha samajh nahi aata, use frames chahiye hote hain. To humne ek chhota sa tool banaya jo video leke uske frames kaat deta hai — har 0.1 second par ek frame, chahe scene me kuch hil raha ho ya na ho. Is kaam me koi AI beech me nahi aata, pura kaam ffmpeg karta hai. Frames ke saath ek chhoti si file (`ai_context.txt`) bhi banti hai, jo AI ko batati hai ki video ko kitne frames me kata gaya hai, `frame_00001.jpg` = 0.00 second hai, uske baad har frame 0.1 second aage hai, aur aise hi. Isse AI ko video ka poora scene time ke hisaab se samajh aata hai.
 
-Optional `--mode motion` instead starts a new segment the moment anything
-moves in the scene (even a small hand movement) and sends each segment's
-most informative frames.
+Aur haan, ek sachhi baat: koi bhi AI asal me video ko insaan ki tarah lagaataar nahi dekhta — Gemini jaise models bhi andar frames hi sample karte hain. Ye tool wahi kaam aapki taraf se pehle se karke deta hai, bas itna sa farak hai.
 
-Honest note: no public API model truly "watches" video continuously —
-even native-video models sample frames server-side. This tool gets any
-model as close to that behaviour as its API allows: if your provider/model
-accepts a real `video_url`, use `--native-video`; otherwise you get
-motion-triggered segments instead of dumb interval sampling.
+## Download karo, run karo, ho gaya
 
-## Install — download, run, done
-
-Needs: Python 3.9+, `ffmpeg`/`ffprobe`, `numpy`, `Pillow`.
+Bas teen cheez chahiye: Python 3.9+, `ffmpeg`, aur bas. Install karne ke tareeke:
 
 ```bash
-pkg install ffmpeg            # Termux; or your system package manager
-pip install -e .              # from this folder
-# one-shot installer instead: curl -fsSL https://raw.githubusercontent.com/DEVILmihirYT/video-eye/main/install.sh | sh
-# or pip from anywhere:       pip install "git+https://github.com/DEVILmihirYT/video-eye.git"
-video-eye doctor              # checks ffmpeg, deps, provider (key optional for agent mode)
+# Sabse aasan: ek hi line, installer sab kar dega
+curl -fsSL https://raw.githubusercontent.com/DEVILmihirYT/video-eye/main/install.sh | sh
+
+# Ya seedha pip se GitHub wala package
+pip install "git+https://github.com/DEVILmihirYT/video-eye.git"
+
+# Ya folder clone karke
+pkg install ffmpeg            # Termux/Android par
+pip install -e .              # is folder me
+
+video-eye doctor              # sab check kar lega; key na ho tab bhi chalega
 ```
 
-Then just run it: `video-eye pack video.mp4` — **no configuration and no
-API key needed** for the clip/agent workflow.
-
-## Configure (optional — only for the external-model `ask` path)
-
-Just having a provider's key in your environment is enough: the tool
-auto-detects the provider and fills in endpoint + a default vision model.
-Override anytime with `--provider`, `--base-url`, `--model`, or env vars.
-
-| `--provider` | Key env var | Endpoint | Default model | Notes |
-|---|---|---|---|---|
-| `openai` | `OPENAI_API_KEY` | api.openai.com/v1 | gpt-4o-mini | |
-| `anthropic` | `ANTHROPIC_API_KEY` | api.anthropic.com/v1 | claude-sonnet-4-5 | native Messages API (translated) |
-| `gemini` | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | generativelanguage.googleapis.com/v1beta/openai | gemini-2.5-flash | OpenAI-compat endpoint |
-| `openrouter` | `OPENROUTER_API_KEY` | openrouter.ai/api/v1 | google/gemini-2.5-flash | any model on OpenRouter |
-| `groq` | `GROQ_API_KEY` | api.groq.com/openai/v1 | llama-4-scout | |
-| `xai` | `XAI_API_KEY` | api.x.ai/v1 | grok-2-vision-1212 | |
-| `mistral` | `MISTRAL_API_KEY` | api.mistral.com/v1 | pixtral-12b-2409 | |
-| `qwen` | `DASHSCOPE_API_KEY` | dashscope compatible-mode | qwen-vl-max | |
-| `deepseek` | `DEEPSEEK_API_KEY` | api.deepseek.com/v1 | deepseek-chat | text-only default; pick a vision `--model` |
-| `ollama` | — none — | localhost:11434/v1 | llava | local; `ollama pull llava` first |
-| `lmstudio` | — none — | localhost:1234/v1 | local-model | local LM Studio |
-
-Copy `.env.example` to `.env`, or export env vars:
-
-| Var | Meaning |
-|---|---|
-| `VIDEO_EYE_BASE_URL` | e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`, `http://localhost:11434/v1` |
-| `VIDEO_EYE_API_KEY` | your key (`OPENAI_API_KEY` also works) |
-| `VIDEO_EYE_MODEL` | e.g. `gpt-4o-mini`, `google/gemini-2.0-flash-001` (OpenRouter) |
-| `VIDEO_EYE_MAX_FRAMES` | global frame budget sent per video (default 48) |
-| `VIDEO_EYE_MAX_SEGMENTS` | max motion segments kept (default 60) |
-| `VIDEO_EYE_NATIVE_VIDEO` | `true` to send the video file itself (`video_url`) |
-| `VIDEO_EYE_TRANSCRIBE_MODEL` | Whisper model on your endpoint (default `whisper-1`) |
-
-## Usage
+Phir bas:
 
 ```bash
-# 1) Just clip frames every 0.1s — pure ffmpeg, no AI, no API call.
-#    Also writes ai_context.txt: paste it (with the frames) into any AI
-#    (ChatGPT/Claude/Gemini/your own model) and it knows exactly how the
-#    video was cut: how many frames, at what rate, frame_00001 = 0.00s ...
-video-eye clip myvideo.mp4 --interval 0.1
-#    -> myvideo_clipped/frames/frame_00001.jpg ..., ai_context.txt, clip_manifest.json
-
-# 2) Clip + ask a model in one go (default: fixed 0.1s clipping)
-video-eye ask myvideo.mp4 "What happens in this video?"
-video-eye ask myvideo.mp4 "Describe every action with timestamps" --interval 0.5 --preview --json
-
-# 3) Just the audio transcript
-video-eye transcribe myvideo.mp4
-
-# 4) Motion mode instead: segment whenever movement is detected
-video-eye segment myvideo.mp4 --mode motion --sensitivity ultra --preview
+video-eye pack video.mp4
 ```
 
-Outputs per run: `segments.json` (full manifest), `frames/*.jpg`,
-`answer.txt`, `audio.wav`, optional `contact_sheet.jpg`.
+Ho gaya. Koi config file nahi bharni, koi key nahi daalni. Video ke frames `frame_pack/` folder me mil jayenge.
 
-## No API key needed: use it from a coding agent (AntiGem / OpenCode / Claude Code)
+## Coding agent se use karo (sabse aasan tareeka, bina key)
 
-The intended zero-config path: **give the video to your coding agent and
-say "install video-eye and watch this"**. The agent installs the tool,
-clips the frames (pure ffmpeg, no AI, no key), then views the frame images
-with its own vision and answers you. No external model API is called and
-no key is ever asked for.
+Agar aapke paas koi coding agent hai — AntiGem, OpenCode, Claude Code, Codex, Antigravity, ya DeepSeek wala koi agent — to baat aur bhi simple hai. Aapko tool ko kuch bolna hi nahi padega:
 
-```bash
-video-eye pack myvideo.mp4 --interval 0.1 --out ./frame_pack
-# -> frame_pack/frames/frame_00001.jpg ... + AGENT_README.md + ai_context.txt
-#    (then the agent reads those images itself, in order, with timestamps)
-```
+1. Video file share karo (bas file bhejo, kuch likhne ki zaroorat nahi)
+2. Agent andar hi andar is tool ko install karega, video ke har 0.1s par frames kaatega
+3. Phir agent **khud apni aankhon se** wo frames dekhega aur aapko jawab dega — timestamps ke saath
 
-Repo ships agent instructions so this works out of the box in every major
-harness (each reads its native location):
+Koi bahari API call nahi, koi key nahi mangi jayegi.
 
-| Harness | Instruction files shipped |
+Isi liye repo me har agent ke liye uski apni instruction files rakhi hain, taaki jis me bhi kholo, agent ko khud pata chal jaye kya karna hai:
+
+| Agent | Repo me iske liye kya rakha hai |
 |---|---|
 | AntiGem / OpenCode | `AGENTS.md`, `.opencode/skills/video-eye/SKILL.md`, `.agents/skills/video-eye/SKILL.md` |
 | Claude Code | `CLAUDE.md`, `.claude/skills/video-eye/SKILL.md` |
 | Codex (OpenAI) | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md` |
 | Antigravity (Google) | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md`, `.agents/rules/video-eye.md` |
-| DeepSeek-based / other AGENTS.md + Agent-Skills harnesses | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md` |
+| DeepSeek wala ya koi aur agent jo `AGENTS.md`/skills follow karta hai | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md` |
 
-`video-eye doctor` passes without a key (a key is only for the optional
-external-model `ask` path).
+## Khud frames kaato, AI ko de do
 
-### Fixed-interval mode (frame every 0.1s) — the default
-
-Every video is clipped uniformly: one frame every `--interval` seconds
-(default **0.1s = 10 fps**), whether anything moves or not. This is pure
-ffmpeg — no AI, no analysis, every video treated identically. The prompt
-sent to your model explicitly states the frame count and rate, so the
-model knows the video was cut into evenly-spaced frames (normal models
-usually sample at 1 fps; 0.1s gives 10× denser coverage for fast action).
+Agar aap khud kisi AI ko frames bhejna chahte ho (ChatGPT, Claude, Gemini, jo marzi), to:
 
 ```bash
-video-eye clip myvideo.mp4 --interval 0.1        # frames only + ai_context.txt
-video-eye clip myvideo.mp4 --interval 0.5        # every 0.5s
-video-eye ask myvideo.mp4 "what happens?"        # fixed 0.1s by default
-video-eye ask myvideo.mp4 "what happens?" --interval 1   # normal-AI style: 1 fps
+video-eye clip video.mp4 --interval 0.1
+# -> video_clipped/frames/frame_00001.jpg, frame_00002.jpg ...
+# -> saath me ai_context.txt (AI ko samjhane wali file) aur clip_manifest.json
 ```
 
-Fixed mode groups frames into 1-second prompt segments (`--chunk-sec` to
-change) and does **not** apply the frame/segment caps — every requested
-frame is sent. A 60s video at 0.1s = 600 frames, which exceeds many models'
-image limits (and costs — each frame consumes image tokens), so use it
-for short clips or raise `--interval`.
+`ai_context.txt` ko frames ke saath bhej do — AI ko khud samajh aa jayega video ko kitne tukdo me kata gaya hai. Interval badalna ho to `--interval 0.5` ya `--interval 1` kar do.
 
-**Practicality note:** at the default 0.1s interval a 2-minute video yields
-1,200 frames — that density is practical mainly for **heavy / large-context
-models** (or coding agents that scan the frames themselves in batches).
-Smaller models should use a larger `--interval` (0.5s → 240 frames, 1s →
-120 frames for 2 minutes) or `--mode motion`.
+Sirf awaaz ka text chahiye ho to:
 
-### Sensitivity
+```bash
+video-eye transcribe video.mp4
+```
 
-- `ultra` (default): triggers on tiny movement (~0.2% of pixels changing).
-  Use for hand gestures, small object movement. Watch out: shaky cameras and
-  noisy low-light video can over-segment — check with `--preview`.
-- `balanced`: general-purpose.
-- `low`: only clear action.
+Aur agar movement dekh kar tukde karne wala mode chahiye (default nahi hai, optional hai):
 
-The threshold is noise-adaptive (estimated from the video itself), segments
-debounce flicker, merge micro-gaps, and are capped by
-`--max-segments` / `--max-frames` so a shaky video can't explode your API bill.
+```bash
+video-eye segment video.mp4 --mode motion --sensitivity ultra --preview
+```
 
-### Library
+Is mode me jaise hi scene me kuch hilega, wahi se naya tukda shuru hoga — haath ki chhoti si harkat par bhi. `--preview` se pehle dekh sakte ho kaat sahi raha hai ya nahi, bina ek paisa kharch kiye.
+
+## Apne model se poochna hai? (optional)
+
+Agar aap chahte ho tool hi frames kisi model ko bhej kar jawab le aaye, to wo bhi ho jata hai:
+
+```bash
+video-eye ask video.mp4 "is video me kya hua?"
+```
+
+Iske liye bas us provider ki key environment me honi chahiye jiska model use karna hai — tool khud pehchan lega kaunsi key hai aur sahi model laga dega. Chaaho to `--provider` ya `--model` se khud bhi select kar sakte ho. Local Ollama/LM Studio ke liye koi key hi nahi chahiye.
+
+| Provider | Key kahan se aati hai | Default model |
+|---|---|---|
+| `openai` | `OPENAI_API_KEY` | gpt-4o-mini |
+| `anthropic` | `ANTHROPIC_API_KEY` | claude-sonnet-4-5 |
+| `gemini` | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | gemini-2.5-flash |
+| `openrouter` | `OPENROUTER_API_KEY` | google/gemini-2.5-flash |
+| `groq` | `GROQ_API_KEY` | llama-4-scout |
+| `xai` | `XAI_API_KEY` | grok-2-vision-1212 |
+| `mistral` | `MISTRAL_API_KEY` | pixtral-12b-2409 |
+| `qwen` | `DASHSCOPE_API_KEY` | qwen-vl-max |
+| `deepseek` | `DEEPSEEK_API_KEY` | deepseek-chat (ye text-only hai, vision model khud select karna) |
+| `ollama` | koi key nahi | llava (local; pehle `ollama pull llava`) |
+| `lmstudio` | koi key nahi | local-model |
+
+Key `.env` file me bhi rakh sakte ho (`.env.example` dekh lo). Kuch khaas settings env se bhi badalti hain: `VIDEO_EYE_BASE_URL`, `VIDEO_EYE_API_KEY`, `VIDEO_EYE_MODEL`, `VIDEO_EYE_MAX_FRAMES`, `VIDEO_EYE_MAX_SEGMENTS`, `VIDEO_EYE_NATIVE_VIDEO`, `VIDEO_EYE_TRANSCRIBE_MODEL`.
+
+Ek dhyaan dene wali baat: kuch models poora video file bhi le sakte hain — unke liye `--native-video` hai. Baaki sab ko frames hi bhejte hain, wahi default hai.
+
+## Kitne frames banenge? (zaroor padho)
+
+Default interval 0.1s hai, to hisaab seedha hai: **video ki lambai ÷ 0.1 = frames ki sankhya.**
+
+- 10 second ki video → 100 frames
+- 1 minute ki video → 600 frames
+- 2 minute ki video → **1,200 frames**
+
+Ye density bade/heavy models ke liye theek hai — ya un agents ke liye jo frames khud batch me dekh lete hain. Chhote models par itne frames daalna practical nahi hoga (har frame ke tokens lagte hain), isliye lambi video par interval badha do: 2 minute par `--interval 1` matlab sirf 120 frames, jo normal AI jaisa hai. Ya motion mode use karo, wo sirf harkat wale hisso par frames leta hai.
+
+Frames ko padhne me aasani ke liye tool unko 1-second ke segment me sajata hai (`--chunk-sec` se badal sakte ho), aur har frame ke saath uska exact timestamp laga deta hai.
+
+## Awaaz (Whisper) ka kya hota hai?
+
+Agar model ko bhejna hai to tool awaaz ko bhi text me badal deta hai (Whisper se, aapke hi endpoint par) aur har line ko usi second ke frames ke saath jod deta hai. Offline chahiye to `pip install faster-whisper` karke `--audio-mode local` kar sakte ho. Par ye hissa poora optional hai — `--no-audio` se band ho jata hai. Agent mode me tool sirf frames deta hai, awaaz wala kaam agent khud decide karega.
+
+## Code se use karna hai?
 
 ```python
 from video_eye import analyze_video
 
-res = analyze_video("myvideo.mp4", "What happens?", mode="fixed", interval=0.1,
+res = analyze_video("video.mp4", "is video me kya hua?", mode="fixed", interval=0.1,
                     out_dir="out", preview=True)
-# motion-based segmentation instead: mode="motion", sensitivity="ultra"
 print(res.answer)
-for s in res.segments:
-    print(s.start, s.end, s.reason)
 ```
 
-Segmentation-only (no model call): `analyze_video(path, call_model=False)`,
-or `from video_eye import segment_video`.
+Sirf tukde karne hain, model ko nahi bulana? `analyze_video(path, call_model=False)` ya seedha `segment_video` use karo.
 
-### Audio
+## Kuch seemayein (saaf-saaf)
 
-Whisper runs **via your endpoint** (`POST /audio/transcriptions`,
-`verbose_json`) by default — no heavy local install. Offline alternative:
-`pip install faster-whisper` then `--audio-mode local`. Transcript lines are
-aligned to segments by timestamp overlap and included in the prompt.
-Use `--no-audio` to skip.
+- Camera hil raha ho (pan/shake) to motion mode me wohi harkat gin lega — `low` sensitivity thoda madad karti hai.
+- "1 inch ki harkat" kitni dikhegi ye video ki framing par hai; wide shot me chhoti harkat kuch pixels ki hi hogi. `--preview` dekh kar har video par tune kar lena best hai.
+- Frames bhej kar jawab ki quality poori tarah us model par hai jise bhej rahe ho.
+- `--native-video` har provider par nahi chalta; jahan video file accept hoti hai wahi chalega, baaki jagah frames hi jayenge.
 
-## Limitations
-
-- A **moving camera** (pan/shake) counts as motion everywhere — segments will
-  follow the pan rather than subject movement. `low` sensitivity helps.
-- "1 inch" depends on framing: in a wide shot a 1-inch move may be a few
-  pixels. `ultra` + preview is the way to tune per video.
-- Frame-mode quality depends entirely on your chosen vision model.
-- Native-video mode (`video_url` as base64 data URI) only works with
-  providers that accept it that way (e.g. Gemini-style endpoints); most
-  OpenAI-compatible vision APIs expect image frames — which is the default.
-
-## Tests
+## Test
 
 ```bash
 python3 -m pytest tests -q
 ```
 
-Includes unit tests for the segmentation state machine, a stub
-OpenAI-compatible server test (chat + transcription), and an integration
-test that generates a synthetic video with two movements and verifies
-`ultra` finds both.
+Andar segmentation ke unit test hain, ek nakli (stub) server par model + awaaz dono ke test hain, aur ek asli chhota video bana kar check hota hai ki `ultra` mode dono harkatein pakad leta hai ya nahi.
