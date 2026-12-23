@@ -8,9 +8,11 @@ This repo is a tool that clips a video into frame images so an AI/agent can
    vision. The tool clips frames with pure ffmpeg; **you then view those
    frame images yourself**. No external model API, no API key, nothing to
    configure, nothing to ask the user for.
-2. **External-model mode (`video-eye ask`)** — optional. Sends frames to an
-   OpenAI-compatible API. Needs a key in env (`VIDEO_EYE_API_KEY`). Only use
-   when the user explicitly asks for a specific external model.
+2. **External-model mode (`video-eye ask`)** — optional. Sends frames to a
+   model API (OpenAI-compatible, or Claude's native API). Any provider key
+   already in the env (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+   `GEMINI_API_KEY`, …) is auto-detected — or use `--provider`/`--model`.
+   Only use when the user explicitly asks for a specific external model.
 
 ## When the user asks you to watch/analyse/summarise a video file
 
@@ -18,8 +20,8 @@ Do this, without asking for any API key:
 
 1. Make sure the tool is installed:
    ```bash
-   command -v video-eye || pip install -e .        # from this repo's folder
-   # or, from anywhere: pip install "git+https://github.com/DEVILmihirYT/video-eye.git"
+   command -v video-eye || pip install "git+https://github.com/DEVILmihirYT/video-eye.git"
+   # or from this repo's folder: pip install -e .   |   one-shot: curl -fsSL https://raw.githubusercontent.com/DEVILmihirYT/video-eye/main/install.sh | sh
    video-eye doctor   # ffmpeg/deps check; "api_key not set" is OK for agent mode
    ```
    Needs `ffmpeg`/`ffprobe` on PATH (`pkg install ffmpeg` on Termux/Android,

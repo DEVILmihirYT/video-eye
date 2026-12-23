@@ -15,6 +15,7 @@ def _cfg(args) -> Config:
     if getattr(args, "env", None):
         load_dotenv(args.env)
     return Config.from_env({
+        "provider": getattr(args, "provider", None),
         "base_url": getattr(args, "base_url", None),
         "model": getattr(args, "model", None),
         "max_frames": getattr(args, "max_frames", None),
@@ -24,7 +25,11 @@ def _cfg(args) -> Config:
 
 
 def _add_common(p):
-    p.add_argument("--base-url", help="OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1")
+    from .config import PROVIDERS
+    p.add_argument("--provider", choices=["auto", *sorted(PROVIDERS)], default=None,
+                   help="AI provider preset (default: auto-detect from env keys; "
+                        "ollama/lmstudio need no key)")
+    p.add_argument("--base-url", help="base URL override, e.g. https://openrouter.ai/api/v1")
     p.add_argument("--model", help="model id")
     p.add_argument("--api-key", dest="api_key", help="API key (or env VIDEO_EYE_API_KEY)")
     p.add_argument("--env", help="path to .env file")
@@ -179,7 +184,7 @@ def cmd_doctor(args) -> int:
     except ImportError as e:
         print(f"python deps MISSING: {e} -- pip install numpy Pillow")
         ok = False
-    print(f"base_url: {cfg.base_url}\nmodel: {cfg.model}\nnative_video: {cfg.native_video}")
+    print(f"provider: {cfg.provider}\nbase_url: {cfg.base_url}\nmodel: {cfg.model}\nnative_video: {cfg.native_video}")
     if not cfg.api_key:
         # No key is fine: clip/pack (agent) mode and segment previews need none.
         # A key is only required for `ask`/`transcribe` against an external model API.

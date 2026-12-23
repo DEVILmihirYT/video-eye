@@ -128,13 +128,22 @@ class OpenAICompatClient:
         self._open = opener or urllib.request.urlopen
 
     # -- low level ---------------------------------------------------------
+    def _headers(self, content_type: str) -> dict:
+        if self.cfg.provider == "anthropic":
+            return {
+                "x-api-key": self.cfg.api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": content_type,
+            }
+        return {
+            "Authorization": f"Bearer {self.cfg.api_key}",
+            "Content-Type": content_type,
+        }
+
     def _request(self, method: str, path: str, body: bytes, content_type: str) -> dict:
         req = urllib.request.Request(
             f"{self.cfg.base_url}{path}", data=body, method=method,
-            headers={
-                "Authorization": f"Bearer {self.cfg.api_key}",
-                "Content-Type": content_type,
-            },
+            headers=self._headers(content_type),
         )
         try:
             with self._open(req, timeout=self.cfg.timeout) as resp:
@@ -149,6 +158,8 @@ class OpenAICompatClient:
 
     # -- chat --------------------------------------------------------------
     def chat(self, messages: list[dict]) -> str:
+        if self.cfg.provider == "anthropic":
+            return self._chat_anthropic(messages)
         payload = json.dumps({
             "model": self.cfg.model,
             "messages": messages,
@@ -163,8 +174,70 @@ class OpenAICompatClient:
             return "".join(p.get("text", "") for p in content if isinstance(p, dict))
         return str(content or "")
 
+    # -- chat: Anthropic (Claude) native Messages API ----------------------
+    @staticmethod
+    def _anthropic_content(content) -> list[dict]:
+        """Translate OpenAI-style content parts to Anthropic blocks."""
+        if isinstance(content, str):
+            return [{"type": "text", "text": content}]
+        blocks: list[dict] = []
+        for part in content or []:
+            if not isinstance(part, dict):
+                continue
+            ptype = part.get("type")
+            if ptype == "text":
+                blocks.append({"type": "text", "text": part.get("text", "")})
+            elif ptype == "image_url":
+                url = (part.get("image_url") or {}).get("url", "")
+                if url.startswith("data:"):
+                    meta, _, b64 = url[5:].partition(",")
+                    mime = meta.split(";")[0] or "image/jpeg"
+                    blocks.append({"type": "image", "source": {
+                        "type": "base64", "media_type": mime, "data": b64}})
+                else:
+                    blocks.append({"type": "image", "source": {"type": "url", "url": url}})
+            elif ptype == "video_url":
+                raise RuntimeError(
+                    "Anthropic/Claude API does not accept video_url input; "
+                    "send frames instead (default mode, without --native-video).")
+        return blocks
+
+    def _chat_anthropic(self, messages: list[dict]) -> str:
+        system_parts: list[str] = []
+        anthropic_messages: list[dict] = []
+        for m in messages:
+            role = m.get("role", "user")
+            content = m.get("content", "")
+            if role == "system":
+                if isinstance(content, str):
+                    system_parts.append(content)
+                else:
+                    system_parts.extend(p.get("text", "") for p in content
+                                         if isinstance(p, dict) and p.get("type") == "text")
+            elif role in ("user", "assistant"):
+                anthropic_messages.append({
+                    "role": role, "content": self._anthropic_content(content)})
+            # other roles (tool etc.) are not produced by video-eye; ignore
+        payload = json.dumps({
+            "model": self.cfg.model,
+            "max_tokens": 4096,
+            "system": "\n".join(system_parts),
+            "messages": anthropic_messages,
+        }).encode()
+        data = self._request("POST", "/messages", payload, "application/json")
+        blocks = data.get("content") or []
+        text = "".join(b.get("text", "") for b in blocks
+                       if isinstance(b, dict) and b.get("type") == "text")
+        if not text and blocks:
+            raise RuntimeError(f"unexpected Anthropic response shape: {str(data)[:400]}")
+        return text
+
     # -- transcription -----------------------------------------------------
     def transcribe(self, wav_path: str, duration: float = 0.0) -> list[dict]:
+        if self.cfg.provider == "anthropic":
+            raise RuntimeError(
+                "Anthropic/Claude API has no audio-transcription endpoint. "
+                "Use --no-audio, another provider for Whisper, or --audio-mode local.")
         boundary = f"----videoeye{uuid.uuid4().hex}"
         wav = Path(wav_path).read_bytes()
 

@@ -20,17 +20,40 @@ model as close to that behaviour as its API allows: if your provider/model
 accepts a real `video_url`, use `--native-video`; otherwise you get
 motion-triggered segments instead of dumb interval sampling.
 
-## Install
+## Install — download, run, done
 
 Needs: Python 3.9+, `ffmpeg`/`ffprobe`, `numpy`, `Pillow`.
 
 ```bash
 pkg install ffmpeg            # Termux; or your system package manager
 pip install -e .              # from this folder
-video-eye doctor              # checks ffmpeg, deps, config, endpoint
+# one-shot installer instead: curl -fsSL https://raw.githubusercontent.com/DEVILmihirYT/video-eye/main/install.sh | sh
+# or pip from anywhere:       pip install "git+https://github.com/DEVILmihirYT/video-eye.git"
+video-eye doctor              # checks ffmpeg, deps, provider (key optional for agent mode)
 ```
 
-## Configure (any OpenAI-compatible endpoint)
+Then just run it: `video-eye pack video.mp4` — **no configuration and no
+API key needed** for the clip/agent workflow.
+
+## Configure (optional — only for the external-model `ask` path)
+
+Just having a provider's key in your environment is enough: the tool
+auto-detects the provider and fills in endpoint + a default vision model.
+Override anytime with `--provider`, `--base-url`, `--model`, or env vars.
+
+| `--provider` | Key env var | Endpoint | Default model | Notes |
+|---|---|---|---|---|
+| `openai` | `OPENAI_API_KEY` | api.openai.com/v1 | gpt-4o-mini | |
+| `anthropic` | `ANTHROPIC_API_KEY` | api.anthropic.com/v1 | claude-sonnet-4-5 | native Messages API (translated) |
+| `gemini` | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | generativelanguage.googleapis.com/v1beta/openai | gemini-2.5-flash | OpenAI-compat endpoint |
+| `openrouter` | `OPENROUTER_API_KEY` | openrouter.ai/api/v1 | google/gemini-2.5-flash | any model on OpenRouter |
+| `groq` | `GROQ_API_KEY` | api.groq.com/openai/v1 | llama-4-scout | |
+| `xai` | `XAI_API_KEY` | api.x.ai/v1 | grok-2-vision-1212 | |
+| `mistral` | `MISTRAL_API_KEY` | api.mistral.com/v1 | pixtral-12b-2409 | |
+| `qwen` | `DASHSCOPE_API_KEY` | dashscope compatible-mode | qwen-vl-max | |
+| `deepseek` | `DEEPSEEK_API_KEY` | api.deepseek.com/v1 | deepseek-chat | text-only default; pick a vision `--model` |
+| `ollama` | — none — | localhost:11434/v1 | llava | local; `ollama pull llava` first |
+| `lmstudio` | — none — | localhost:1234/v1 | local-model | local LM Studio |
 
 Copy `.env.example` to `.env`, or export env vars:
 
