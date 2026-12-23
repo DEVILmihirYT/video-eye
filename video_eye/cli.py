@@ -45,6 +45,9 @@ def _add_mode(p):
                    help="fixed mode: seconds between frames (default 0.1 = every 0.1s)")
     p.add_argument("--chunk-sec", type=float, default=1.0,
                    help="fixed mode: prompt segment length in seconds (default 1.0)")
+    p.add_argument("--dedupe", action=argparse.BooleanOptionalAction, default=True,
+                   help="remove frames identical to the previous kept frame "
+                        "(default on; --no-dedupe keeps every frame)")
 
 
 def _apply_key(cfg, args):
@@ -59,6 +62,7 @@ def cmd_segment(args) -> int:
     out = args.out or f"{Path(args.video).stem}_segments"
     res = analyze_video(args.video, question=None, sensitivity=args.sensitivity,
                         mode=args.mode, interval=args.interval, chunk_sec=args.chunk_sec,
+                        dedupe=args.dedupe,
                         config=cfg, call_model=False, with_audio=False,
                         out_dir=out, preview=args.preview)
     label = f"fixed every {args.interval}s" if args.mode == "fixed" else f"sensitivity={args.sensitivity}"
@@ -77,6 +81,7 @@ def cmd_ask(args) -> int:
     res = analyze_video(
         args.video, question=" ".join(args.question), sensitivity=args.sensitivity,
         mode=args.mode, interval=args.interval, chunk_sec=args.chunk_sec,
+        dedupe=args.dedupe,
         config=cfg, call_model=True, with_audio=not args.no_audio,
         audio_mode=args.audio_mode, out_dir=out, preview=args.preview,
     )
@@ -96,29 +101,54 @@ def cmd_clip(args) -> int:
     same. Also writes ai_context.txt explaining to any AI that consumes the
     frames exactly how the video was cut (how many frames, at what rate).
     """
-    from .frames import extract_fixed_frames, fixed_times
+    from .frames import extract_fixed_frames, filter_near_duplicate_frames, fixed_times
     from .model import clip_context_text
     from .probe import probe_video
     info = probe_video(args.video)
     out = args.out or f"{Path(args.video).stem}_clipped"
     files = extract_fixed_frames(args.video, interval=args.interval, out_dir=out)
+    n_extracted = len(files)
+    all_times = [round(i * args.interval, 3) for i in range(n_extracted)]
+    dropped = 0
+    if getattr(args, "dedupe", True) and files:
+        kept, dropped = filter_near_duplicate_frames(list(zip(files, all_times)))
+        kept_paths = {p for p, _ in kept}
+        for p in files:
+            if p not in kept_paths:
+                Path(p).unlink(missing_ok=True)
+        # renumber kept frames sequentially so filenames stay in order
+        staged = []
+        for idx, (p, t) in enumerate(kept):
+            tmp = p + ".keep"
+            Path(p).rename(tmp)
+            staged.append((tmp, t))
+        files = []
+        for idx, (tmp, _t) in enumerate(staged):
+            final = str(Path(out) / "frames" / f"frame_{idx + 1:05d}.jpg")
+            Path(tmp).rename(final)
+            files.append(final)
+        all_times = [t for _, t in kept]
     times = fixed_times(info.duration, args.interval)
     Path(out).mkdir(parents=True, exist_ok=True)
     (Path(out) / "ai_context.txt").write_text(
-        clip_context_text(Path(args.video).name, info.duration, args.interval, len(files)),
+        clip_context_text(Path(args.video).name, info.duration, args.interval, len(files),
+                          times=all_times, duplicates_removed=dropped),
         encoding="utf-8")
     manifest = {
         "video": args.video, "duration": info.duration, "interval": args.interval,
         "fps": 1.0 / args.interval if args.interval else None,
-        "expected_frames": len(times), "extracted_frames": len(files),
+        "expected_frames": len(times), "extracted_frames": n_extracted,
+        "duplicates_removed": dropped,
         "total_frames": len(files),
-        "frame_times": times, "frames_dir": str(Path(out) / "frames"),
+        "frame_files": [Path(f).name for f in files],
+        "frame_times": all_times, "frames_dir": str(Path(out) / "frames"),
         "ai_context_file": str(Path(out) / "ai_context.txt"),
     }
     (Path(out) / "clip_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8")
+    dedupe_note = f" ({dropped} exact duplicates removed)" if dropped else ""
     print(f"{args.video}: {info.duration:.2f}s, every {args.interval}s -> "
-          f"{len(files)} frames in {out}/frames/ "
+          f"{len(files)} frames in {out}/frames/{dedupe_note} "
           f"(+ ai_context.txt + clip_manifest.json in {out}/)")
     if len(files) > 200:
         print("warning: 200+ frames -- many AI models cap images per request; "
@@ -141,10 +171,12 @@ def cmd_pack(args) -> int:
     info = probe_video(args.video)
     out = Path(args.out or f"{Path(args.video).stem}_clipped")
     manifest = json.loads((out / "clip_manifest.json").read_text(encoding="utf-8"))
-    n = manifest["extracted_frames"]
+    n = manifest["total_frames"]
     (out / "AGENT_README.md").write_text(
         agent_instructions_text(Path(args.video).name, info.duration,
-                                args.interval, n, batch=getattr(args, "batch", 30)),
+                                args.interval, n, batch=getattr(args, "batch", 30),
+                                times=manifest.get("frame_times"),
+                                duplicates_removed=manifest.get("duplicates_removed", 0)),
         encoding="utf-8")
     print(f"agent pack ready in {out}/ -- consuming agent: read AGENT_README.md, "
           f"then read frames/frame_00001.jpg ... in order (no API key needed).")
@@ -221,6 +253,8 @@ def main(argv=None) -> int:
     pc.add_argument("video")
     pc.add_argument("--interval", type=float, default=0.1, help="seconds between frames (default 0.1)")
     pc.add_argument("--out", help="output directory")
+    pc.add_argument("--dedupe", action=argparse.BooleanOptionalAction, default=True,
+                    help="remove frames identical to the previous kept frame (default on); --no-dedupe keeps every frame")
     pc.set_defaults(fn=cmd_clip)
 
     for pack_name in ("pack", "agent"):
@@ -230,6 +264,8 @@ def main(argv=None) -> int:
         pp.add_argument("video")
         pp.add_argument("--interval", type=float, default=0.1, help="seconds between frames (default 0.1)")
         pp.add_argument("--out", help="output directory")
+        pp.add_argument("--dedupe", action=argparse.BooleanOptionalAction, default=True,
+                        help="remove frames identical to the previous kept frame (default on); --no-dedupe keeps every frame")
         pp.add_argument("--batch", type=int, default=30,
                         help="frames per reading batch suggested to the consuming agent")
         pp.set_defaults(fn=cmd_pack)

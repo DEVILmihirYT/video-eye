@@ -34,14 +34,24 @@ def _fps_str(interval: float) -> str:
 
 
 def fixed_system_prompt(total_frames: int, interval: float,
-                        duration: float | None = None, chunk_sec: float = 1.0) -> str:
+                        duration: float | None = None, chunk_sec: float = 1.0,
+                        dedupe_enabled: bool = False, duplicates_removed: int = 0) -> str:
     """Fixed mode: tell the model exactly how the video-eye tool clipped the video."""
     span = f" (video duration {duration:.2f}s)" if duration else ""
+    dedupe_note = ""
+    if dedupe_enabled:
+        dedupe_note = (
+            f" Frames that were exact duplicates of the previously kept frame (no visible "
+            f"change at all) were removed first ({duplicates_removed} removed), so gaps "
+            "between timestamps can be larger in static stretches; timestamps on each "
+            "remaining frame are exact, and slow movements were kept as soon as they "
+            "became visible. "
+        )
     return (
         f"You are NOT receiving the raw video file. The video-eye tool clipped the video{span} "
         f"into {total_frames} frames, uniformly, one frame every {interval:g} seconds "
         f"({_fps_str(interval)} fps), regardless of motion or scene content -- no AI was "
-        "involved in selecting the frames. Frames arrive in chronological order, grouped "
+        "involved in selecting the frames." + dedupe_note + " Frames arrive in chronological order, grouped "
         f"into {chunk_sec:g}-second segments, and every frame is labelled with its exact "
         "timestamp @MM:SS.ss (frame at 0.00s is the first frame of the video). Reconstruct "
         "what happened over time from this evenly-spaced frame sequence, mention timestamps "
@@ -51,7 +61,8 @@ def fixed_system_prompt(total_frames: int, interval: float,
 
 
 def clip_context_text(video_name: str, duration: float, interval: float,
-                      total_frames: int, chunk_sec: float = 1.0) -> str:
+                      total_frames: int, chunk_sec: float = 1.0,
+                      times: list[float] | None = None, duplicates_removed: int = 0) -> str:
     """Standalone explanation an external AI can read alongside clipped frames.
 
     Written by `video-eye clip`; paste this file together with the frames.
@@ -65,13 +76,25 @@ def clip_context_text(video_name: str, duration: float, interval: float,
         f"  - grouped into {chunk_sec:g}-second segments for readability.",
         "Frame-to-timestamp mapping (frame_00001.jpg is the first frame):",
     ]
+    if duplicates_removed:
+        lines.append(
+            f"  - {duplicates_removed} frames that were exact duplicates of the previous "
+            "kept frame (no visible change) were removed, so gaps between timestamps "
+            "can be larger in static stretches. The exact timestamp of every kept "
+            "frame is listed in clip_manifest.json (frame_times, in filename order).")
     # show the mapping pattern without dumping thousands of lines
     shown = [0, 1, 2, 3, 4] if total_frames > 6 else list(range(total_frames))
     for i in shown:
-        lines.append(f"  frame_{i + 1:05d}.jpg = {i * interval:.2f}s")
+        t = times[i] if times and i < len(times) else i * interval
+        lines.append(f"  frame_{i + 1:05d}.jpg = {t:.2f}s")
     if total_frames > 6:
-        lines.append(f"  ... every following frame adds {interval:g}s "
-                     f"(last frame = {(total_frames - 1) * interval:.2f}s)")
+        if duplicates_removed:
+            last_t = times[-1] if times else (total_frames - 1) * interval
+            lines.append(f"  ... (last kept frame = {last_t:.2f}s; see clip_manifest.json "
+                         "for every kept frame's exact timestamp)")
+        else:
+            lines.append(f"  ... every following frame adds {interval:g}s "
+                         f"(last frame = {(total_frames - 1) * interval:.2f}s)")
     lines += [
         "Treat the frames as a continuous chronological sequence at the rate above.",
         "Mention timestamps when describing what happens. Do not invent details",
@@ -81,7 +104,9 @@ def clip_context_text(video_name: str, duration: float, interval: float,
 
 
 def agent_instructions_text(video_name: str, duration: float, interval: float,
-                            total_frames: int, batch: int = 30) -> str:
+                            total_frames: int, batch: int = 30,
+                            times: list[float] | None = None,
+                            duplicates_removed: int = 0) -> str:
     """AGENT_README.md content for a `video-eye pack` folder.
 
     Written for a coding agent (AntiGem/OpenCode, Claude Code, ...) that has
@@ -96,7 +121,7 @@ is needed and none may be asked for** — you view the images directly with
 your own vision tooling (image read/view). The tool's `ask` subcommand
 (external model APIs) is an optional alternative only; do not use it here.
 
-{clip_context_text(video_name, duration, interval, total_frames)}
+{clip_context_text(video_name, duration, interval, total_frames, times=times, duplicates_removed=duplicates_removed)}
 ## Your steps
 
 1. Read `ai_context.txt` (same text as above) for the frame/timestamp mapping.
@@ -104,8 +129,11 @@ your own vision tooling (image read/view). The tool's `ask` subcommand
    frames, read them in batches of ~{batch} images, jotting down what changes
    (actions, positions, scene changes) with timestamps as you go, so a long
    video does not overflow your context in one step.
-3. Frame timestamps: `frame_00001.jpg` = 0.00s, and each next frame adds
-   {interval:g}s. Every frame mentioned in your answer needs its timestamp.
+3. Frame timestamps: use the exact per-frame timestamps in `ai_context.txt`
+   / `clip_manifest.json` (`frame_times`, in filename order). Frames that were
+   exact duplicates of the previous kept frame have already been removed, so
+   gaps can be larger where nothing moved. Every frame mentioned in your
+   answer needs its timestamp.
 4. Answer the user's question about the video from the frames only. Say
    plainly if something (e.g. audio/dialogue) is not in the frames — do not
    invent it. Transcribing audio is a separate, optional step; never block
@@ -276,10 +304,14 @@ def build_messages(
     interval: float = 0.1,
     chunk_sec: float = 1.0,
     duration: float | None = None,
+    dedupe_enabled: bool = False,
+    duplicates_removed: int = 0,
 ) -> list[dict]:
     total_frames = sum(len(x) for x in segment_times) or sum(len(x) for x in segment_frames)
     if mode == "fixed" and not native_video_path:
-        system_prompt = fixed_system_prompt(total_frames, interval, duration, chunk_sec)
+        system_prompt = fixed_system_prompt(total_frames, interval, duration, chunk_sec,
+                                            dedupe_enabled=dedupe_enabled,
+                                            duplicates_removed=duplicates_removed)
         header = (
             f"Video clipped by the video-eye tool into {total_frames} frames "
             f"(one frame every {interval:g}s, {_fps_str(interval)} fps, uniform -- "

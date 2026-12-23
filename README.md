@@ -130,6 +130,12 @@ frames — roughly what a front-end video model samples anyway — and
 earns its keep, when a gesture lasts half a second and you'd miss it at
 1 fps.
 
+Frames that are exact duplicates of the previous one get dropped, by the
+way — if nothing in the picture changed, there's no point sending it twice.
+A static stretch collapses to a single frame, and a slow drift is kept as
+soon as it becomes visible, so a small movement still turns up. Pass
+`--no-dedupe` if you'd rather keep every single frame.
+
 Frames are grouped into one-second segments with a timestamp on each frame,
 which keeps the prompt readable whatever the interval.
 

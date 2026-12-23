@@ -8,7 +8,8 @@ from pathlib import Path
 from .audio import attach_transcript, extract_wav, transcribe_local, warn
 from .config import Config
 from .frames import (allocate_frame_budget, chunk_fixed_times, extract_frame,
-                     fixed_times, fmt_ts, make_contact_sheet)
+                     filter_near_duplicate_frames, fixed_times, fmt_ts,
+                     make_contact_sheet)
 from .model import OpenAICompatClient, build_messages
 from .probe import probe_video
 from .segment import Segment, segment_video
@@ -28,6 +29,7 @@ class AnalysisResult:
     contact_sheet: str | None = None
     mode: str = "motion"
     interval: float = 0.1
+    duplicates_removed: int = 0
 
     def to_manifest(self) -> dict:
         speech = attach_transcript(self.segments, self.transcript)
@@ -37,6 +39,7 @@ class AnalysisResult:
             "mode": self.mode,
             "interval": self.interval if self.mode == "fixed" else None,
             "total_frames": sum(len(x) for x in self.segment_times),
+            "duplicates_removed": self.duplicates_removed,
             "info": self.info,
             "segments": [
                 {**s.to_dict(), "speech": speech[i],
@@ -74,6 +77,7 @@ def analyze_video(
     mode: str = "fixed",
     interval: float = 0.1,
     chunk_sec: float = 1.0,
+    dedupe: bool = True,
     config: Config | None = None,
     call_model: bool = True,
     with_audio: bool = True,
@@ -84,8 +88,11 @@ def analyze_video(
     """mode="fixed" (default): clip a frame every `interval` seconds (0.1s =
     10 fps) regardless of motion -- pure ffmpeg clipping, no AI involved in
     choosing frames. The model prompt states exactly how many frames were
-    clipped and at what rate. Fixed mode deliberately does NOT apply the
-    max_frames/max_segments caps -- every requested frame is sent; watch your
+    clipped and at what rate. By default (`dedupe=True`) frames identical to
+    the last kept frame are removed: static stretches collapse to one frame,
+    and a slow movement is kept as soon as it becomes visible. Fixed mode
+    deliberately does NOT apply the max_frames/max_segments caps -- every
+    requested (kept) frame is sent; watch your
     model's image limits on long videos.
     mode="motion": segments start when movement is detected.
     """
@@ -140,6 +147,30 @@ def analyze_video(
                 tt = t if t < info.duration else max(0.0, info.duration - 0.05)
                 paths.append(extract_frame(video_path, tt, p))
             result.segment_frames.append(paths)
+        # ---- near-duplicate removal (fixed mode) --------------------------
+        # Drop frames identical to the last kept frame; keep everything where
+        # any visible change happened (slow drift accumulates against the
+        # last kept frame, so a 1-inch movement still gets kept).
+        if mode == "fixed" and dedupe and result.segment_frames:
+            flat = [(seg_i, p, t)
+                    for seg_i, (paths, times) in enumerate(zip(result.segment_frames, result.segment_times))
+                    for p, t in zip(paths, times)]
+            kept_items, dropped = filter_near_duplicate_frames([(p, t) for _, p, t in flat])
+            result.duplicates_removed = dropped
+            if dropped:
+                kept_paths = {p for p, _ in kept_items}
+                for _, p, _t in flat:
+                    if p not in kept_paths:
+                        Path(p).unlink(missing_ok=True)
+                new_frames: list[list[str]] = []
+                new_times: list[list[float]] = []
+                for paths, times in zip(result.segment_frames, per_seg_times):
+                    pairs = [(p, t) for p, t in zip(paths, times) if p in kept_paths]
+                    new_frames.append([p for p, _ in pairs])
+                    new_times.append([t for _, t in pairs])
+                result.segment_frames = new_frames
+                result.segment_times = new_times
+                # dropped frame files were deleted above; manifest lists kept ones.
         if preview and out and result.segment_frames:
             items = [(f, f"seg{i} @{fmt_ts(t)}")
                      for i, (frames, times) in enumerate(zip(result.segment_frames, result.segment_times))
@@ -178,6 +209,8 @@ def analyze_video(
             native_video_path=str(video_path) if cfg.native_video else None,
             mode=mode, interval=interval, chunk_sec=chunk_sec,
             duration=info.duration or None,
+            dedupe_enabled=bool(dedupe and mode == "fixed"),
+            duplicates_removed=result.duplicates_removed,
         )
         result.answer = client.chat(messages)
 

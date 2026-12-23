@@ -130,6 +130,56 @@ def extract_fixed_frames(video_path: str, interval: float = 0.1,
     return sorted(str(p) for p in (out / "frames").glob("frame_*.jpg"))
 
 
+# --- near-duplicate removal -------------------------------------------------
+# A frame is dropped only if it is (almost) identical to the last KEPT frame:
+# mean abs pixel diff below `mean_min` AND changed-pixel fraction below
+# `frac_min`. Comparing against the last kept frame (not the previous
+# extracted frame) means a slow movement — say a hand drifting one inch over
+# a second — accumulates until it becomes visible, then that frame is kept.
+# Truly static stretches collapse to a single frame.
+DEDUPE_MEAN_MIN = 0.15     # mean abs diff (0-255 scale) vs last kept frame
+DEDUPE_FRAC_MIN = 0.0005   # fraction of pixels changed by more than 18
+
+
+def _gray_small(path: str, size: tuple[int, int] = (160, 90)):
+    import numpy as np
+    from PIL import Image
+    im = Image.open(path).convert("L")
+    im.thumbnail(size)
+    if im.size != size:  # pad to a fixed comparative size
+        canvas = Image.new("L", size, 0)
+        canvas.paste(im, (0, 0))
+        im = canvas
+    return np.asarray(im, dtype=np.uint8)
+
+
+def filter_near_duplicate_frames(items: list[tuple[str, float]],
+                                 mean_min: float = DEDUPE_MEAN_MIN,
+                                 frac_min: float = DEDUPE_FRAC_MIN):
+    """items: [(path, timestamp)] in chronological order.
+
+    Returns (kept_items, dropped_count). The first frame is always kept.
+    Does not delete files — callers decide what to do with dropped paths.
+    """
+    import numpy as np
+    kept: list[tuple[str, float]] = []
+    last = None
+    dropped = 0
+    for path, t in items:
+        arr = _gray_small(path)
+        if last is None:
+            kept.append((path, t))
+            last = arr
+            continue
+        diff = np.abs(arr.astype(np.int16) - last.astype(np.int16))
+        if float(diff.mean()) >= mean_min or float((diff > 18).mean()) >= frac_min:
+            kept.append((path, t))
+            last = arr
+        else:
+            dropped += 1
+    return kept, dropped
+
+
 def extract_frame(video_path: str, t: float, out_path: str | Path, width: int = 768) -> str:
     out = str(out_path)
     Path(out).parent.mkdir(parents=True, exist_ok=True)

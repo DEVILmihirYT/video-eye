@@ -42,7 +42,7 @@ def test_pack_command_creates_agent_readable_pack(tmp_path):
            if k not in ("VIDEO_EYE_API_KEY", "OPENAI_API_KEY")}
     r = subprocess.run(
         [sys.executable, "-m", "video_eye.cli", "pack", str(video),
-         "--interval", "0.1", "--out", str(out)],
+         "--interval", "0.1", "--no-dedupe", "--out", str(out)],
         capture_output=True, text=True, cwd=str(REPO), env=env, timeout=300)
     assert r.returncode == 0, r.stderr
     assert (out / "AGENT_README.md").is_file()
