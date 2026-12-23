@@ -12,7 +12,7 @@ from .analyze import AnalysisResult, analyze_video
 from .config import Config
 from .segment import PRESETS, Segment, SegParams, segment_video, segments_from_scores
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = [
     "analyze_video", "AnalysisResult", "Config",
     "segment_video", "segments_from_scores", "Segment", "SegParams", "PRESETS",

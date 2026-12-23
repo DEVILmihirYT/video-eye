@@ -105,9 +105,17 @@ video-eye pack myvideo.mp4 --interval 0.1 --out ./frame_pack
 #    (then the agent reads those images itself, in order, with timestamps)
 ```
 
-Repo ships agent instructions so this works out of the box:
-`AGENTS.md` (OpenCode/AntiGem and other AGENTS.md-aware agents),
-`CLAUDE.md` + `.claude/skills/video-eye/SKILL.md` (Claude Code).
+Repo ships agent instructions so this works out of the box in every major
+harness (each reads its native location):
+
+| Harness | Instruction files shipped |
+|---|---|
+| AntiGem / OpenCode | `AGENTS.md`, `.opencode/skills/video-eye/SKILL.md`, `.agents/skills/video-eye/SKILL.md` |
+| Claude Code | `CLAUDE.md`, `.claude/skills/video-eye/SKILL.md` |
+| Codex (OpenAI) | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md` |
+| Antigravity (Google) | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md`, `.agents/rules/video-eye.md` |
+| DeepSeek-based / other AGENTS.md + Agent-Skills harnesses | `AGENTS.md`, `.agents/skills/video-eye/SKILL.md` |
+
 `video-eye doctor` passes without a key (a key is only for the optional
 external-model `ask` path).
 

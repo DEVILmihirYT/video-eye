@@ -14,6 +14,22 @@ This repo is a tool that clips a video into frame images so an AI/agent can
    `GEMINI_API_KEY`, …) is auto-detected — or use `--provider`/`--model`.
    Only use when the user explicitly asks for a specific external model.
 
+## Compatibility: which harness reads what in this repo
+
+The core workflow below is harness-agnostic (shell commands + viewing image
+files). This repo ships each harness's native instruction location:
+
+| Harness | Instruction file(s) in this repo |
+|---|---|
+| AntiGem / OpenCode | `AGENTS.md` (this file) + `.opencode/skills/video-eye/SKILL.md` + `.agents/skills/video-eye/SKILL.md` |
+| Claude Code | `CLAUDE.md` (imports this file) + `.claude/skills/video-eye/SKILL.md` |
+| Codex (OpenAI) | `AGENTS.md` + `.agents/skills/video-eye/SKILL.md` |
+| Antigravity (Google) | `AGENTS.md` + `.agents/skills/video-eye/SKILL.md` + `.agents/rules/video-eye.md` |
+| DeepSeek-based / other AGENTS.md or Agent-Skills harness | `AGENTS.md` + `.agents/skills/video-eye/SKILL.md` |
+
+Whichever harness you are, follow the workflow below — do not ask the user
+for an API key for it.
+
 ## When the user asks you to watch/analyse/summarise a video file
 
 Do this, without asking for any API key:
